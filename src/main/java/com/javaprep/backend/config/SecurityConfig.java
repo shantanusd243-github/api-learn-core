@@ -69,6 +69,7 @@ public class SecurityConfig {
                         .requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/progress/summary").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/dashboard/analyze-jd").hasAnyRole(analyzeJdRoles.toArray(new String[0]))
+                        .requestMatchers(HttpMethod.POST, "/api/v1/analytics/events").permitAll()
                         // Admin-only
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/topics", "/api/tags", "/api/companies").hasRole("ADMIN")
