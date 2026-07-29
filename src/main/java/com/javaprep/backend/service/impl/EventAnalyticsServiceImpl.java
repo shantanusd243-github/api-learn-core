@@ -2,10 +2,13 @@ package com.javaprep.backend.service.impl;
 
 import com.javaprep.backend.dto.AnalyticsEventRequest;
 import com.javaprep.backend.entity.AnalyticsEvent;
+import com.javaprep.backend.entity.User;
 import com.javaprep.backend.repository.AnalyticsEventRepository;
+import com.javaprep.backend.repository.UserRepository;
 import com.javaprep.backend.service.EventAnalyticsService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.data.mongodb.core.aggregation.AggregationResults;
@@ -16,6 +19,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
@@ -24,7 +28,33 @@ import java.util.stream.Collectors;
 public class EventAnalyticsServiceImpl implements EventAnalyticsService {
 
     private final AnalyticsEventRepository analyticsEventRepository;
+    private final UserRepository userRepository;
     private final MongoTemplate mongoTemplate;
+
+    @Value("${analytics.ignore.emails:shantanu.sd243@gmail.com}")
+    private List<String> ignoredEmails;
+    
+    private java.util.Set<String> ignoredUserIds = new java.util.HashSet<>();
+    private java.util.Set<String> unresolvedEmails = null;
+
+    private java.util.Set<String> getIgnoredUserIds() {
+        if (unresolvedEmails == null) {
+            unresolvedEmails = new java.util.HashSet<>(ignoredEmails);
+        }
+        
+        if (!unresolvedEmails.isEmpty()) {
+            java.util.Iterator<String> it = unresolvedEmails.iterator();
+            while (it.hasNext()) {
+                String email = it.next().trim();
+                Optional<User> userOpt = userRepository.findByEmail(email);
+                if (userOpt.isPresent()) {
+                    ignoredUserIds.add(userOpt.get().getId());
+                    it.remove();
+                }
+            }
+        }
+        return ignoredUserIds;
+    }
 
     @Override
     public void processEvents(List<AnalyticsEventRequest> eventRequests) {
@@ -32,22 +62,28 @@ public class EventAnalyticsServiceImpl implements EventAnalyticsService {
             return;
         }
 
-        List<AnalyticsEvent> events = eventRequests.stream().map(req -> 
-            AnalyticsEvent.builder()
-                .eventId(req.getEventId())
-                .eventName(req.getEventName())
-                .userId(req.getUserId())
-                .sessionId(req.getSessionId())
-                .timestamp(req.getTimestamp() != null ? req.getTimestamp() : new Date())
-                .page(req.getPage())
-                .device(req.getDevice())
-                .referrer(req.getReferrer())
-                .properties(req.getProperties())
-                .build()
-        ).collect(Collectors.toList());
+        java.util.Set<String> ignoreIds = getIgnoredUserIds();
 
-        analyticsEventRepository.saveAll(events);
-        log.debug("Saved {} analytics events", events.size());
+        List<AnalyticsEvent> events = eventRequests.stream()
+            .filter(req -> ignoreIds.isEmpty() || req.getUserId() == null || !ignoreIds.contains(req.getUserId()))
+            .map(req -> 
+                AnalyticsEvent.builder()
+                    .eventId(req.getEventId())
+                    .eventName(req.getEventName())
+                    .userId(req.getUserId())
+                    .sessionId(req.getSessionId())
+                    .timestamp(req.getTimestamp() != null ? req.getTimestamp() : new Date())
+                    .page(req.getPage())
+                    .device(req.getDevice())
+                    .referrer(req.getReferrer())
+                    .properties(req.getProperties())
+                    .build()
+            ).collect(Collectors.toList());
+
+        if (!events.isEmpty()) {
+            analyticsEventRepository.saveAll(events);
+            log.debug("Saved {} analytics events", events.size());
+        }
     }
 
     @Override
@@ -55,10 +91,12 @@ public class EventAnalyticsServiceImpl implements EventAnalyticsService {
         Map<String, Object> metrics = new HashMap<>();
         
         Date now = new Date();
+        Date fiveMinsAgo = new Date(now.getTime() - (5 * 60 * 1000L));
         Date oneDayAgo = new Date(now.getTime() - (24 * 60 * 60 * 1000L));
         Date sevenDaysAgo = new Date(now.getTime() - (7 * 24 * 60 * 60 * 1000L));
         Date thirtyDaysAgo = new Date(now.getTime() - (30L * 24 * 60 * 60 * 1000L));
 
+        metrics.put("realtimeUsers", getUniqueUsersCount(fiveMinsAgo, now));
         metrics.put("dau", getUniqueUsersCount(oneDayAgo, now));
         metrics.put("wau", getUniqueUsersCount(sevenDaysAgo, now));
         metrics.put("mau", getUniqueUsersCount(thirtyDaysAgo, now));
